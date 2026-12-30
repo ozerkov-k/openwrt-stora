@@ -74,6 +74,31 @@ uci set dufs.config.tls_key='/etc/dufs/key.pem'
 uci commit dufs
 /etc/init.d/dufs enable
 
+# Warn until the default NAS password is changed
+if [ ! -f /etc/stora-nas-password-changed ]; then
+cat << 'EOF' > /etc/stora-password-warning.txt
+WARNING: The SMB and WebDAV "nas" account is using its default password.
+Open LuCI and run "System -> Custom Commands -> Change NAS Password".
+EOF
+
+mkdir -p /etc/profile.d
+cat << 'EOF' > /etc/profile.d/99-stora-password-warning.sh
+# Warn interactive shell users until the default NAS password is changed
+case "$-" in
+  *i*)
+    cat /etc/stora-password-warning.txt 2>/dev/null >&2
+    ;;
+esac
+EOF
+chmod 755 /etc/profile.d/99-stora-password-warning.sh
+
+if [ -x /etc/init.d/dropbear ] && uci -q get dropbear.@dropbear[0] >/dev/null 2>&1; then
+    uci set dropbear.@dropbear[0].BannerFile='/etc/stora-password-warning.txt'
+    uci commit dropbear
+    /etc/init.d/dropbear restart
+fi
+fi
+
 # 7. Configure fw_env.config for Bodhi's U-Boot (env at 0xc0000)
 cat << 'EOF' > /etc/fw_env.config
 /dev/mtd0 0xc0000 0x20000 0x20000
@@ -462,6 +487,16 @@ uci -q delete dufs.config.auth
 uci add_list dufs.config.auth="nas:${NEW_PASS}@/:rw"
 uci commit dufs
 /etc/init.d/dufs restart
+
+# Remove the default-password warning after credentials are changed
+rm -f /etc/profile.d/99-stora-password-warning.sh
+rm -f /etc/stora-password-warning.txt
+touch /etc/stora-nas-password-changed
+if uci -q get dropbear.@dropbear[0].BannerFile >/dev/null 2>&1; then
+    uci -q delete dropbear.@dropbear[0].BannerFile
+    uci commit dropbear
+    /etc/init.d/dropbear restart
+fi
 
 echo "Successfully updated 'nas' password for SMB (ksmbd) and HTTPS WebDAV (dufs)."
 exit 0
