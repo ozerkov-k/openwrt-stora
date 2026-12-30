@@ -76,26 +76,14 @@ uci commit dufs
 
 # Warn until the default NAS password is changed
 if [ ! -f /etc/stora-nas-password-changed ]; then
-cat << 'EOF' > /etc/stora-password-warning.txt
+if ! grep -qF '# BEGIN STORA NAS PASSWORD WARNING' /etc/banner 2>/dev/null; then
+printf '\n' >> /etc/banner
+cat << 'EOF' >> /etc/banner
+# BEGIN STORA NAS PASSWORD WARNING
 WARNING: The SMB and WebDAV "nas" account is using its default password.
 Open LuCI and run "System -> Custom Commands -> Change NAS Password".
+# END STORA NAS PASSWORD WARNING
 EOF
-
-mkdir -p /etc/profile.d
-cat << 'EOF' > /etc/profile.d/99-stora-password-warning.sh
-# Warn interactive shell users until the default NAS password is changed
-case "$-" in
-  *i*)
-    cat /etc/stora-password-warning.txt 2>/dev/null >&2
-    ;;
-esac
-EOF
-chmod 755 /etc/profile.d/99-stora-password-warning.sh
-
-if [ -x /etc/init.d/dropbear ] && uci -q get dropbear.@dropbear[0] >/dev/null 2>&1; then
-    uci set dropbear.@dropbear[0].BannerFile='/etc/stora-password-warning.txt'
-    uci commit dropbear
-    /etc/init.d/dropbear restart
 fi
 fi
 
@@ -489,14 +477,11 @@ uci commit dufs
 /etc/init.d/dufs restart
 
 # Remove the default-password warning after credentials are changed
-rm -f /etc/profile.d/99-stora-password-warning.sh
-rm -f /etc/stora-password-warning.txt
-touch /etc/stora-nas-password-changed
-if uci -q get dropbear.@dropbear[0].BannerFile >/dev/null 2>&1; then
-    uci -q delete dropbear.@dropbear[0].BannerFile
-    uci commit dropbear
-    /etc/init.d/dropbear restart
+if ! sed -i '/^# BEGIN STORA NAS PASSWORD WARNING$/,/^# END STORA NAS PASSWORD WARNING$/d' /etc/banner; then
+    echo "Error: Failed to remove the default-password warning from the login banner."
+    exit 1
 fi
+touch /etc/stora-nas-password-changed
 
 echo "Successfully updated 'nas' password for SMB (ksmbd) and HTTPS WebDAV (dufs)."
 exit 0

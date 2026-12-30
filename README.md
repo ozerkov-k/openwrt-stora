@@ -66,7 +66,7 @@ After flashing the custom build and connecting via SSH (`ssh root@stora.local`):
 1. **Change Default Credentials:**
    * Set the `root` SSH/LuCI password via `passwd` (or **System → Administration** in LuCI).
    * Update the `nas` SMB/WebDAV password in LuCI under **System → Custom Commands → Change NAS Password** (enter the new password in **Arguments** and click **Run**).
-   * Until the password is changed, OpenWrt shows the warning in SSH login banners and interactive admin shell sessions. The warning is removed automatically after the custom command succeeds.
+   * Until the password is changed, OpenWrt shows the warning in its standard login banner when an SSH shell starts. The warning is removed automatically after the custom command succeeds.
 
 2. **Preserve Custom Files Across Upgrades:**
    Append all non-UCI files created by [`99-stora-setup`](./files/etc/uci-defaults/99-stora-setup) to `/etc/sysupgrade.conf` so `luci-app-attendedsysupgrade` and `sysupgrade` retain them across future OpenWrt releases:
@@ -82,8 +82,7 @@ After flashing the custom build and connecting via SSH (`ssh root@stora.local`):
    /etc/mdadm.conf
    /etc/smartd.conf
    /etc/avahi/services/
-   /etc/profile.d/99-stora-password-warning.sh
-   /etc/stora-password-warning.txt
+   /etc/banner
    /etc/stora-nas-password-changed
    /sbin/fan_ctrl.sh
    /sbin/mount.ntfs
