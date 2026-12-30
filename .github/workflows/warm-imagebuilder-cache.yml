@@ -13,6 +13,11 @@ jobs:
       - name: Load ImageBuilder configuration
         run: cat .github/openwrt-imagebuilder.env >> "$GITHUB_ENV"
 
+      - name: Install ImageBuilder dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential file gawk rsync unzip zstd libncurses-dev wget
+
       - name: Cache ImageBuilder archive
         id: imagebuilder-cache
         uses: actions/cache@v4
@@ -26,3 +31,30 @@ jobs:
           IB_NAME="openwrt-imagebuilder-${OPENWRT_VER}-${TARGET}-${SUBTARGET}.Linux-x86_64"
           IB_ARCHIVE="${RUNNER_TEMP}/${IB_NAME}.tar.zst"
           wget --progress=bar:force:noscroll -O "$IB_ARCHIVE" "https://downloads.openwrt.org/releases/${OPENWRT_VER}/targets/${TARGET}/${SUBTARGET}/${IB_NAME}.tar.zst"
+
+      - name: Extract ImageBuilder
+        run: |
+          IB_NAME="openwrt-imagebuilder-${OPENWRT_VER}-${TARGET}-${SUBTARGET}.Linux-x86_64"
+          IB_ARCHIVE="${RUNNER_TEMP}/${IB_NAME}.tar.zst"
+          tar --zstd -xf "$IB_ARCHIVE"
+          mv "$IB_NAME" imagebuilder
+
+      - name: Cache upstream package downloads
+        id: package-cache
+        uses: actions/cache@v4
+        with:
+          path: imagebuilder/dl
+          key: imagebuilder-packages-${{ runner.os }}-${{ env.OPENWRT_VER }}-${{ env.TARGET }}-${{ env.SUBTARGET }}-${{ env.PROFILE }}-${{ hashFiles('packages.txt', 'custom-packages/*.apk') }}
+
+      - name: Copy custom packages
+        run: |
+          mkdir -p imagebuilder/packages
+          if [ -d custom-packages ]; then
+            find custom-packages -maxdepth 1 -name '*.apk' -exec cp {} imagebuilder/packages/ \;
+          fi
+
+      - name: Download upstream package archives
+        if: steps.package-cache.outputs.cache-hit != 'true'
+        run: |
+          PACKAGES=$(grep -Ev '^\s*(#|$)' packages.txt | tr '\n' ' ')
+          make -C imagebuilder manifest PROFILE="${PROFILE}" PACKAGES="${PACKAGES}"
