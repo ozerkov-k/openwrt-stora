@@ -481,7 +481,10 @@ if ! sed -i '/^# BEGIN STORA NAS PASSWORD WARNING$/,/^# END STORA NAS PASSWORD W
     echo "Error: Failed to remove the default-password warning from the login banner."
     exit 1
 fi
-touch /etc/stora-nas-password-changed
+if ! touch /etc/stora-nas-password-changed; then
+    echo "Error: Failed to save NAS password change state."
+    exit 1
+fi
 
 echo "Successfully updated 'nas' password for SMB (ksmbd) and HTTPS WebDAV (dufs)."
 exit 0

@@ -12,9 +12,11 @@ Automated GitHub Actions workflow to build a custom **OpenWrt 25.12.7** firmware
 ├── custom-packages/                  # Local/custom .apk packages (e.g., luci-app-dufs)
 │   └── .gitkeep
 ├── files/                            # Root filesystem overlay baked into the image
-│   └── etc/
-│       └── uci-defaults/
-│           └── 99-stora-setup        # First-boot initialization script
+│   ├── etc/
+│   │   └── uci-defaults/
+│   │       └── 99-stora-setup        # First-boot initialization script
+│   └── usr/share/ucode/luci/template/themes/bootstrap/
+│       └── header.ut                 # LuCI NAS-password warning
 ├── packages.txt                      # List of packages to include/exclude (-pkg)
 └── README.md
 ```
@@ -66,7 +68,7 @@ After flashing the custom build and connecting via SSH (`ssh root@stora.local`):
 1. **Change Default Credentials:**
    * Set the `root` SSH/LuCI password via `passwd` (or **System → Administration** in LuCI).
    * Update the `nas` SMB/WebDAV password in LuCI under **System → Custom Commands → Change NAS Password** (enter the new password in **Arguments** and click **Run**).
-   * Until the password is changed, OpenWrt shows the warning in its standard login banner when an SSH shell starts. The warning is removed automatically after the custom command succeeds.
+   * Until the password is changed, OpenWrt shows a yellow warning in LuCI and in its standard banner when an SSH shell starts. Both warnings disappear after the custom command succeeds.
 
 2. **Preserve Custom Files Across Upgrades:**
    Append all non-UCI files created by [`99-stora-setup`](./files/etc/uci-defaults/99-stora-setup) to `/etc/sysupgrade.conf` so `luci-app-attendedsysupgrade` and `sysupgrade` retain them across future OpenWrt releases:
@@ -84,6 +86,7 @@ After flashing the custom build and connecting via SSH (`ssh root@stora.local`):
    /etc/avahi/services/
    /etc/banner
    /etc/stora-nas-password-changed
+   /usr/share/ucode/luci/template/themes/bootstrap/header.ut
    /sbin/fan_ctrl.sh
    /sbin/mount.ntfs
    /sbin/mount.ntfs-3g
