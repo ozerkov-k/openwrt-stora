@@ -15,8 +15,8 @@ Automated GitHub Actions workflow to build a custom **OpenWrt 25.12.7** firmware
 │   ├── etc/
 │   │   └── uci-defaults/
 │   │       └── 99-stora-setup        # First-boot initialization script
-│   └── usr/share/ucode/luci/template/themes/bootstrap/
-│       └── header.ut                 # LuCI NAS-password warning
+│   └── usr/sbin/
+│       └── stora-tweak-ui.sh         # Applies/removes the LuCI NAS warning
 ├── packages.txt                      # List of packages to include/exclude (-pkg)
 └── README.md
 ```
@@ -86,6 +86,7 @@ After flashing the custom build and connecting via SSH (`ssh root@stora.local`):
    /etc/avahi/services/
    /etc/banner
    /etc/stora-nas-password-changed
+   /usr/sbin/stora-tweak-ui.sh
    /usr/share/ucode/luci/template/themes/bootstrap/header.ut
    /sbin/fan_ctrl.sh
    /sbin/mount.ntfs

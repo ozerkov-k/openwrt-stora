@@ -86,6 +86,10 @@ Open LuCI and run "System -> Custom Commands -> Change NAS Password".
 EOF
 fi
 fi
+if [ ! -f /etc/stora-nas-password-changed ] &&
+    ! /bin/sh /usr/sbin/stora-tweak-ui.sh enable; then
+    logger -t stora-setup "ERROR: unable to add default NAS password warning to LuCI"
+fi
 
 # 7. Configure fw_env.config for Bodhi's U-Boot (env at 0xc0000)
 cat << 'EOF' > /etc/fw_env.config
@@ -479,6 +483,10 @@ uci commit dufs
 # Remove the default-password warning after credentials are changed
 if ! sed -i '/^# BEGIN STORA NAS PASSWORD WARNING$/,/^# END STORA NAS PASSWORD WARNING$/d' /etc/banner; then
     echo "Error: Failed to remove the default-password warning from the login banner."
+    exit 1
+fi
+if ! /bin/sh /usr/sbin/stora-tweak-ui.sh disable; then
+    echo "Error: NAS password was updated, but the LuCI warning could not be removed."
     exit 1
 fi
 if ! touch /etc/stora-nas-password-changed; then
