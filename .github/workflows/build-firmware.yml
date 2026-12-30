@@ -36,6 +36,12 @@ jobs:
           tar --zstd -xf "$IB_ARCHIVE"
           mv "${IB_NAME}" imagebuilder
 
+      - name: Cache upstream package downloads
+        uses: actions/cache@v4
+        with:
+          path: imagebuilder/dl
+          key: imagebuilder-packages-${{ runner.os }}-${{ env.OPENWRT_VER }}-${{ env.TARGET }}-${{ env.SUBTARGET }}-${{ env.PROFILE }}-${{ hashFiles('packages.txt', 'custom-packages/*.apk') }}
+
       - name: Copy custom .apk packages and files
         run: |
           # Copy any custom .apk files (e.g., luci-app-dufs) into imagebuilder/packages/
