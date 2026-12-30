@@ -1,0 +1,90 @@
+#!/bin/sh /etc/rc.common
+
+START=05
+
+K_STORA_VERSION='@K_STORA_VERSION@'
+
+strip_version() {
+	local file="$1"
+	local key="$2"
+	local quote="$3"
+
+	if ! grep -q "^${key}=${quote}" "$file"; then
+		echo "Missing ${key} in ${file}" >&2
+		return 1
+	fi
+
+	if grep -Fq " / K-Stora " "$file"; then
+		if ! sed -i "s| / K-Stora .*${quote}$|${quote}|" "$file"; then
+			echo "Failed to remove the custom firmware version from ${file}" >&2
+			return 1
+		fi
+	fi
+
+	if grep -Fq " / K-Stora " "$file"; then
+		echo "Failed to remove the custom firmware version from ${file}" >&2
+		return 1
+	fi
+}
+
+patch_status_view() {
+	local file=/www/luci-static/resources/view/status/include/10_system.js
+
+	if grep -Fq ' / K-Stora ' "$file" && [ -f "/rom${file}" ]; then
+		cp "/rom${file}" "$file" || {
+			echo "Failed to restore the LuCI System status view" >&2
+			return 1
+		}
+	fi
+
+	if ! grep -Fq "_('Firmware Version')," "$file"; then
+		echo "Missing Firmware Version field in ${file}" >&2
+		return 1
+	fi
+
+	if ! sed -i "s@ + ' / K-Stora [^']*'@@g" "$file"; then
+		echo "Failed to remove a previous custom version from ${file}" >&2
+		return 1
+	fi
+
+	if ! sed -i "s@+[[:space:]]*(luciversion[[:space:]]*||[[:space:]]*'')@+ (luciversion || '') + ' / K-Stora ${K_STORA_VERSION}'@" "$file"; then
+		echo "Failed to append the custom version to the LuCI Firmware Version field" >&2
+		return 1
+	fi
+
+	if ! grep -Fq "+ ' / K-Stora ${K_STORA_VERSION}'" "$file"; then
+		echo "Failed to verify the LuCI Firmware Version field" >&2
+		return 1
+	fi
+}
+
+patch_login_banner() {
+	local file=/etc/banner
+
+	if ! grep -q 'OpenWrt [^,]*,' "$file"; then
+		echo "Missing OpenWrt release line in ${file}" >&2
+		return 1
+	fi
+
+	if ! sed -i "s@ / K-Stora [^,]*@@g" "$file"; then
+		echo "Failed to remove a previous custom version from ${file}" >&2
+		return 1
+	fi
+
+	if ! sed -i "s@\\(OpenWrt [^,]*\\)@\\1 / K-Stora ${K_STORA_VERSION}@" "$file"; then
+		echo "Failed to add the custom version to ${file}" >&2
+		return 1
+	fi
+
+	if ! grep -Fq " / K-Stora ${K_STORA_VERSION}" "$file"; then
+		echo "Failed to verify the custom version in ${file}" >&2
+		return 1
+	fi
+}
+
+start() {
+	strip_version /etc/openwrt_release DISTRIB_DESCRIPTION "'" || return 1
+	strip_version /usr/lib/os-release OPENWRT_RELEASE '"' || return 1
+	patch_status_view || return 1
+	patch_login_banner || return 1
+}
