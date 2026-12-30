@@ -56,7 +56,7 @@ This build turns the Netgear Stora (Marvell 88F6281 @ 1 GHz, 128 MiB RAM, 256 Mi
 
 ## 4. Building via GitHub Actions
 
-1. Trigger the **Build Netgear Stora Firmware** workflow manually via **Actions → Build Netgear Stora Firmware → Run workflow** (or push a commit to `main`).
+1. Trigger the **Build Netgear Stora Firmware** workflow manually via **Actions → Build Netgear Stora Firmware → Run workflow**.
 2. Download the compiled `openwrt-25.12.7-netgear_stora` artifact ZIP containing the `sysupgrade.bin` and `factory.bin` images.
 
 ## 5. Post-Flash Verification & Sysupgrade Persistence
@@ -66,6 +66,7 @@ After flashing the custom build and connecting via SSH (`ssh root@stora.local`):
 1. **Change Default Credentials:**
    * Set the `root` SSH/LuCI password via `passwd` (or **System → Administration** in LuCI).
    * Update the `nas` SMB/WebDAV password in LuCI under **System → Custom Commands → Change NAS Password** (enter the new password in **Arguments** and click **Run**).
+   * Until the password is changed, OpenWrt shows the warning in SSH login banners and interactive admin shell sessions. The warning is removed automatically after the custom command succeeds.
 
 2. **Preserve Custom Files Across Upgrades:**
    Append all non-UCI files created by [`99-stora-setup`](./files/etc/uci-defaults/99-stora-setup) to `/etc/sysupgrade.conf` so `luci-app-attendedsysupgrade` and `sysupgrade` retain them across future OpenWrt releases:
@@ -81,6 +82,9 @@ After flashing the custom build and connecting via SSH (`ssh root@stora.local`):
    /etc/mdadm.conf
    /etc/smartd.conf
    /etc/avahi/services/
+   /etc/profile.d/99-stora-password-warning.sh
+   /etc/stora-password-warning.txt
+   /etc/stora-nas-password-changed
    /sbin/fan_ctrl.sh
    /sbin/mount.ntfs
    /sbin/mount.ntfs-3g
