@@ -4,9 +4,6 @@ on:
   pull_request:
   workflow_dispatch:
 
-env:
-  PROFILE: "netgear_stora"
-
 jobs:
   build:
     runs-on: ubuntu-latest
