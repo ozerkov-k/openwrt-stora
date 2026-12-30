@@ -74,6 +74,23 @@ uci set dufs.config.tls_key='/etc/dufs/key.pem'
 uci commit dufs
 /etc/init.d/dufs enable
 
+# Warn until the default NAS password is changed
+if [ ! -f /etc/stora-nas-password-changed ]; then
+if ! grep -qF '# BEGIN STORA NAS PASSWORD WARNING' /etc/banner 2>/dev/null; then
+printf '\n' >> /etc/banner
+cat << 'EOF' >> /etc/banner
+# BEGIN STORA NAS PASSWORD WARNING
+WARNING: The SMB and WebDAV "nas" account is using its default password.
+Open LuCI and run "System -> Custom Commands -> Change NAS Password".
+# END STORA NAS PASSWORD WARNING
+EOF
+fi
+fi
+if [ ! -f /etc/stora-nas-password-changed ] &&
+    ! /bin/sh /usr/sbin/stora-tweak-ui.sh enable; then
+    logger -t stora-setup "ERROR: unable to add default NAS password warning to LuCI"
+fi
+
 # 7. Configure fw_env.config for Bodhi's U-Boot (env at 0xc0000)
 cat << 'EOF' > /etc/fw_env.config
 /dev/mtd0 0xc0000 0x20000 0x20000
@@ -462,6 +479,20 @@ uci -q delete dufs.config.auth
 uci add_list dufs.config.auth="nas:${NEW_PASS}@/:rw"
 uci commit dufs
 /etc/init.d/dufs restart
+
+# Remove the default-password warning after credentials are changed
+if ! sed -i '/^# BEGIN STORA NAS PASSWORD WARNING$/,/^# END STORA NAS PASSWORD WARNING$/d' /etc/banner; then
+    echo "Error: Failed to remove the default-password warning from the login banner."
+    exit 1
+fi
+if ! /bin/sh /usr/sbin/stora-tweak-ui.sh disable; then
+    echo "Error: NAS password was updated, but the LuCI warning could not be removed."
+    exit 1
+fi
+if ! touch /etc/stora-nas-password-changed; then
+    echo "Error: Failed to save NAS password change state."
+    exit 1
+fi
 
 echo "Successfully updated 'nas' password for SMB (ksmbd) and HTTPS WebDAV (dufs)."
 exit 0
