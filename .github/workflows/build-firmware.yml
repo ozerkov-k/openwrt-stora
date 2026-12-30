@@ -4,28 +4,36 @@ on:
   pull_request:
   workflow_dispatch:
 
-env:
-  OPENWRT_VER: "25.12.7"
-  TARGET: "kirkwood"
-  SUBTARGET: "generic"
-  PROFILE: "netgear_stora"
-
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
 
+      - name: Load ImageBuilder configuration
+        run: cat .github/openwrt-imagebuilder.env >> "$GITHUB_ENV"
+
       - name: Install ImageBuilder dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential file gawk rsync unzip zstd libncurses-dev wget
 
+      - name: Cache ImageBuilder archive
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/openwrt-imagebuilder-${{ env.OPENWRT_VER }}-${{ env.TARGET }}-${{ env.SUBTARGET }}.Linux-x86_64.tar.zst
+          key: imagebuilder-${{ runner.os }}-${{ env.OPENWRT_VER }}-${{ env.TARGET }}-${{ env.SUBTARGET }}-x86_64
+
       - name: Download and extract ImageBuilder
         run: |
           IB_NAME="openwrt-imagebuilder-${OPENWRT_VER}-${TARGET}-${SUBTARGET}.Linux-x86_64"
-          wget -q "https://downloads.openwrt.org/releases/${OPENWRT_VER}/targets/${TARGET}/${SUBTARGET}/${IB_NAME}.tar.zst"
-          tar --zstd -xf "${IB_NAME}.tar.zst"
+          IB_ARCHIVE="${RUNNER_TEMP}/${IB_NAME}.tar.zst"
+          if [ ! -f "$IB_ARCHIVE" ]; then
+            wget --progress=bar:force:noscroll -O "$IB_ARCHIVE" "https://downloads.openwrt.org/releases/${OPENWRT_VER}/targets/${TARGET}/${SUBTARGET}/${IB_NAME}.tar.zst"
+          else
+            echo "Using cached ImageBuilder archive: ${IB_ARCHIVE}"
+          fi
+          tar --zstd -xf "$IB_ARCHIVE"
           mv "${IB_NAME}" imagebuilder
 
       - name: Copy custom .apk packages and files
