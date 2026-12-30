@@ -86,8 +86,6 @@ After flashing the custom build and connecting via SSH (`ssh root@stora.local`):
    /etc/avahi/services/
    /etc/banner
    /etc/stora-nas-password-changed
-   /usr/sbin/stora-tweak-ui.sh
-   /usr/share/ucode/luci/template/themes/bootstrap/header.ut
    /sbin/fan_ctrl.sh
    /sbin/mount.ntfs
    /sbin/mount.ntfs-3g
