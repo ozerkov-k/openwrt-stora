@@ -1,0 +1,562 @@
+#!/bin/sh
+
+# 1. Hostname & Switch LAN to DHCP client & disable local DHCP server
+uci set system.@system[0].hostname='stora'
+uci commit system
+
+uci set network.lan.proto='dhcp'
+uci -q delete network.lan.ipaddr
+uci -q delete network.lan.netmask
+uci set dhcp.lan.ignore='1'
+uci commit network
+uci commit dhcp
+
+# 2. Disable idle services to preserve 128 MiB RAM
+/etc/init.d/lvm2 disable
+#/etc/init.d/ttyd disable
+
+# 3. Force generic NTFS mounts to use kernel ntfs3
+rm -f /sbin/mount.ntfs /sbin/mount.ntfs-3g
+cat << 'EOF' > /sbin/mount.ntfs
+#!/bin/sh
+exec /bin/mount -t ntfs3 "$@"
+EOF
+chmod 755 /sbin/mount.ntfs
+ln -s /sbin/mount.ntfs /sbin/mount.ntfs-3g
+
+# 4. Create 'nas' user (UID 1000) & shared group (GID 1000) with 'http'
+NAS_PASS="nas"
+grep -q '^nas:' /etc/passwd || echo "nas:x:1000:1000:NAS User:/var:/bin/false" >> /etc/passwd
+grep -q '^nas:' /etc/group || echo "nas:x:1000:http" >> /etc/group
+mkdir -p /mnt/share
+chown -R nas:nas /mnt/share
+chmod -R 2775 /mnt/share
+
+# 5. Configure ksmbd (SMB2/3) non-interactively for user 'nas' & rename LuCI view to 'SMB Shares'
+ksmbd.adduser -a -p "$NAS_PASS" nas
+while uci -q delete ksmbd.@share[0]; do :; done
+uci add ksmbd share
+uci set ksmbd.@share[-1].name='share'
+uci set ksmbd.@share[-1].path='/mnt/share'
+uci set ksmbd.@share[-1].users='nas'
+uci set ksmbd.@share[-1].read_only='no'
+uci set ksmbd.@share[-1].guest_ok='no'
+uci set ksmbd.@share[-1].create_mask='0664'
+uci set ksmbd.@share[-1].dir_mask='0775'
+uci commit ksmbd
+/etc/init.d/ksmbd enable
+
+grep -rl "Network Shares" /www/luci-static/resources/view/ /usr/share/luci/ 2>/dev/null | xargs -r sed -i 's/Network Shares/SMB Shares/g'
+
+# 6. Generate ECDSA TLS cert & configure dufs HTTPS WebDAV on port 8443
+mkdir -p /etc/dufs
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+  -keyout /etc/dufs/key.pem -out /etc/dufs/cert.pem -days 3650 \
+  -subj "/CN=stora.local"
+chown -R nas:nas /etc/dufs
+chmod 600 /etc/dufs/key.pem
+
+while uci -q delete dufs.@dufs[0]; do :; done
+uci set dufs.config=dufs
+uci set dufs.config.enabled='1'
+uci set dufs.config.port='8443'
+uci set dufs.config.bind='0.0.0.0'
+uci set dufs.config.serve_path='/mnt/share'
+uci set dufs.config.allow_upload='1'
+uci set dufs.config.allow_delete='1'
+uci set dufs.config.allow_search='1'
+uci set dufs.config.allow_symlink='1'
+uci set dufs.config.allow_archive='1'
+uci -q delete dufs.config.auth
+uci add_list dufs.config.auth="nas:${NAS_PASS}@/:rw"
+uci set dufs.config.tls_cert='/etc/dufs/cert.pem'
+uci set dufs.config.tls_key='/etc/dufs/key.pem'
+uci commit dufs
+/etc/init.d/dufs enable
+
+# 7. Configure fw_env.config for Bodhi's U-Boot (env at 0xc0000)
+cat << 'EOF' > /etc/fw_env.config
+/dev/mtd0 0xc0000 0x20000 0x20000
+EOF
+
+# 8. Temperature-based fan control (replace default /sbin/fan_ctrl.sh to avoid duplicate cron jobs)
+cat << 'EOF' > /sbin/fan_ctrl.sh
+#!/bin/sh
+TEMP_FILE=$(ls /sys/class/hwmon/hwmon*/temp1_input 2>/dev/null | head -n 1)
+PWM_FILE=$(ls /sys/class/hwmon/hwmon*/pwm1 2>/dev/null | head -n 1)
+[ -z "$TEMP_FILE" ] || [ -z "$PWM_FILE" ] && exit 0
+
+TEMP=$(cat "$TEMP_FILE")
+# Thresholds in millidegrees Celsius (20C / 45C / 55C)
+if [ "$TEMP" -ge 55000 ]; then
+    echo 255 > "$PWM_FILE"
+elif [ "$TEMP" -ge 45000 ]; then
+    echo 160 > "$PWM_FILE"
+elif [ "$TEMP" -ge 20000 ]; then
+    echo 85 > "$PWM_FILE"
+else
+    echo 0 > "$PWM_FILE"
+fi
+EOF
+chmod 755 /sbin/fan_ctrl.sh
+mkdir -p /etc/crontabs
+sed -i '/fan_ctrl\.sh/d' /etc/crontabs/root 2>/dev/null
+echo "* * * * * /sbin/fan_ctrl.sh" >> /etc/crontabs/root
+/etc/init.d/cron enable
+
+# 9. Configure Avahi (Bonjour / mDNS) for SMB, HTTPS WebDAV, and SSH discovery
+if [ -d /etc/avahi ]; then
+cat << 'EOF' > /etc/avahi/avahi-daemon.conf
+[server]
+host-name=stora
+use-ipv4=yes
+use-ipv6=yes
+allow-interfaces=br-lan
+ratelimit-interval-usec=1000000
+ratelimit-burst=1000
+
+[wide-area]
+enable-wide-area=yes
+
+[publish]
+publish-addresses=yes
+publish-hinfo=no
+publish-workstation=no
+publish-domain=yes
+
+[rlimits]
+rlimit-core=0
+rlimit-data=4194304
+rlimit-fsize=0
+rlimit-nofile=300
+rlimit-stack=4194304
+rlimit-nproc=3
+EOF
+
+cat << 'EOF' > /etc/avahi/services/smb.service
+<?xml version="1.0" standalone='no'?>
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<service-group>
+  <name replace-wildcards="yes">%h</name>
+  <service>
+    <type>_smb._tcp</type>
+    <port>445</port>
+  </service>
+  <service>
+    <type>_device-info._tcp</type>
+    <port>0</port>
+    <txt-record>model=RackMac</txt-record>
+  </service>
+</service-group>
+EOF
+
+cat << 'EOF' > /etc/avahi/services/webdavs.service
+<?xml version="1.0" standalone='no'?>
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<service-group>
+  <name replace-wildcards="yes">%h WebDAV</name>
+  <service>
+    <type>_webdavs._tcp</type>
+    <port>8443</port>
+    <txt-record>path=/</txt-record>
+  </service>
+</service-group>
+EOF
+
+cat << 'EOF' > /etc/avahi/services/ssh.service
+<?xml version="1.0" standalone='no'?>
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<service-group>
+  <name replace-wildcards="yes">%h SSH</name>
+  <service>
+    <type>_ssh._tcp</type>
+    <port>22</port>
+  </service>
+</service-group>
+EOF
+/etc/init.d/avahi-daemon enable
+fi
+
+# 10. Configure Front LEDs (keep native ata1/ata2 for green:disk1/2; set blue:power to eth0 netdev)
+if [ -d /sys/class/leds/blue:power ]; then
+    uci add system led
+    uci set system.@led[-1].name='power_netdev'
+    uci set system.@led[-1].sysfs='blue:power'
+    uci set system.@led[-1].trigger='netdev'
+    uci set system.@led[-1].dev='eth0'
+    uci set system.@led[-1].mode='link tx rx'
+fi
+uci commit system
+
+# 11. Setup RAID Disk Fault LEDs (red:disk1 / red:disk2) & persist mdadm PROGRAM hook
+cat << 'EOF' > /usr/sbin/mdadm-led-alert.sh
+#!/bin/sh
+EVENT="$1"
+MD_DEV="$2"
+COMP_DEV="$3"
+
+logger -t mdadm-alert "Event: ${EVENT} on ${MD_DEV} (component: ${COMP_DEV:-none})"
+
+set_led() {
+    LED="$1"
+    STATE="$2"
+    [ -d "/sys/class/leds/${LED}" ] || return
+    echo none > "/sys/class/leds/${LED}/trigger" 2>/dev/null
+    echo "$STATE" > "/sys/class/leds/${LED}/brightness" 2>/dev/null
+}
+
+case "$EVENT" in
+    Fail|FailSpare)
+        case "$COMP_DEV" in
+            *sda*) set_led "red:disk1" 255 ;;
+            *sdb*) set_led "red:disk2" 255 ;;
+        esac
+        ;;
+    DegradedArray)
+        ACTIVE=$(mdadm --detail "$MD_DEV" 2>/dev/null)
+        echo "$ACTIVE" | grep -q "/dev/sda" || set_led "red:disk1" 255
+        echo "$ACTIVE" | grep -q "/dev/sdb" || set_led "red:disk2" 255
+        ;;
+    RebuildFinished)
+        set_led "red:disk1" 0
+        set_led "red:disk2" 0
+        ;;
+esac
+
+exit 0
+EOF
+chmod 755 /usr/sbin/mdadm-led-alert.sh
+
+if [ -L /etc/mdadm.conf ]; then
+    rm -f /etc/mdadm.conf
+fi
+cat << 'EOF' > /etc/mdadm.conf
+DEVICE partitions
+PROGRAM /usr/sbin/mdadm-led-alert.sh
+EOF
+/etc/init.d/mdadm enable
+/etc/init.d/wsdd2 enable
+
+# 12. Setup SMART Disk Health Monitoring (smartd) with red LED warning alerts & USB -d sat support
+cat << 'EOF' > /usr/sbin/smartd-led-alert.sh
+#!/bin/sh
+logger -t smartd-alert "SMART warning on ${SMARTD_DEVICE:-unknown}: ${SMARTD_FAILTYPE:-alert} - ${SMARTD_MESSAGE:-no details}"
+
+set_led() {
+    LED="$1"
+    [ -d "/sys/class/leds/${LED}" ] || return
+    echo timer > "/sys/class/leds/${LED}/trigger" 2>/dev/null || {
+        echo none > "/sys/class/leds/${LED}/trigger" 2>/dev/null
+        echo 255 > "/sys/class/leds/${LED}/brightness" 2>/dev/null
+    }
+}
+
+case "$SMARTD_DEVICE" in
+    *sda*) set_led "red:disk1" ;;
+    *sdb*) set_led "red:disk2" ;;
+esac
+exit 0
+EOF
+chmod 755 /usr/sbin/smartd-led-alert.sh
+
+cat << 'EOF' > /etc/smartd.conf
+# Monitor all SATA/USB drives (-d sat for USB bridges), skip spun-down drives (-n standby,q), track attributes & temps, schedule tests
+DEVICESCAN -d sat -a -o on -S on -n standby,q -W 4,45,55 -s (S/../../7/02|L/../01/./03) -m root -M exec /usr/sbin/smartd-led-alert.sh
+EOF
+[ -x /etc/init.d/smartd ] && /etc/init.d/smartd enable
+
+cat << 'EOF' > /usr/sbin/smart-status.sh
+#!/bin/sh
+FOUND=0
+for BLK in /sys/block/sd*; do
+    [ -e "$BLK" ] || continue
+    DEV="/dev/$(basename "$BLK")"
+    FOUND=1
+    echo "========================================"
+    if readlink -f "$BLK" | grep -q '/usb'; then
+        echo "Drive: $DEV (USB)"
+        OUT=$(smartctl -H -A -l error "$DEV" 2>&1)
+        echo "$OUT" | grep -qiE "Unknown USB bridge|requires option '-d'" && OUT=$(smartctl -d sat -H -A -l error "$DEV" 2>&1)
+    else
+        echo "Drive: $DEV (SATA)"
+        OUT=$(smartctl -H -A -l error "$DEV" 2>&1)
+    fi
+    echo "$OUT" | grep -E "Model|Serial|Capacity|SMART overall-health|Temperature_Celsius|Reallocated_Sector_Ct|Current_Pending_Sector|Offline_Uncorrectable|Power_On_Hours|No Errors Logged|Error "
+done
+[ "$FOUND" -eq 0 ] && echo "No /dev/sd* storage drives detected."
+exit 0
+EOF
+chmod 755 /usr/sbin/smart-status.sh
+
+# 13. Create USB & NAS password management scripts & register in LuCI Custom Commands
+cat << 'EOF' > /usr/sbin/usb-mount.sh
+#!/bin/sh
+IDX=1
+FOUND=0
+
+for BLK in /sys/block/sd*; do
+    [ -e "$BLK" ] || continue
+    DEV=$(basename "$BLK")
+    readlink -f "$BLK" | grep -q "/usb" || continue
+
+    PARTS=$(ls "/dev/${DEV}"[0-9]* 2>/dev/null)
+    [ -z "$PARTS" ] && PARTS="/dev/${DEV}"
+
+    for PART in $PARTS; do
+        [ -b "$PART" ] || continue
+        FOUND=1
+        EXISTING=$(awk -v dev="$PART" '$1 == dev {print $2; exit}' /proc/mounts)
+        if [ -n "$EXISTING" ]; then
+            echo "Already mounted: $PART -> $EXISTING"
+            continue
+        fi
+
+        while awk -v m="/mnt/usb${IDX}" '$2 == m {found=1} END {exit !found}' /proc/mounts; do
+            IDX=$((IDX + 1))
+        done
+        TARGET="/mnt/usb${IDX}"
+        mkdir -p "$TARGET"
+
+        FSTYPE=$(blkid -o value -s TYPE "$PART" 2>/dev/null)
+        case "$FSTYPE" in
+            ntfs)
+                mount -t ntfs3 -o rw,force,uid=1000,gid=1000,umask=0002,iocharset=utf8 "$PART" "$TARGET"
+                ;;
+            vfat|exfat)
+                mount -t "$FSTYPE" -o rw,uid=1000,gid=1000,umask=0002,iocharset=utf8 "$PART" "$TARGET"
+                ;;
+            *)
+                mount "$PART" "$TARGET"
+                ;;
+        esac
+
+        if [ $? -eq 0 ]; then
+            echo "Mounted: $PART ($FSTYPE) -> $TARGET"
+            IDX=$((IDX + 1))
+        else
+            echo "Failed to mount: $PART"
+            rmdir "$TARGET" 2>/dev/null
+        fi
+    done
+done
+
+[ "$FOUND" -eq 0 ] && echo "No USB storage partitions detected."
+exit 0
+EOF
+chmod 755 /usr/sbin/usb-mount.sh
+
+cat << 'EOF' > /usr/sbin/usb-eject.sh
+#!/bin/sh
+sync
+
+# Unmount any bind mounts or remove symlinks inside /mnt/share first
+for SHARED in /mnt/share/usb[0-9]*; do
+    if [ -L "$SHARED" ]; then
+        rm -f "$SHARED"
+    elif [ -d "$SHARED" ]; then
+        if awk -v s="$SHARED" '$2 == s {found=1} END {exit !found}' /proc/mounts; then
+            if ! umount "$SHARED"; then
+                echo "Busy (failed to unmount share): $SHARED"
+                exit 1
+            fi
+        fi
+        rmdir "$SHARED" 2>/dev/null
+    fi
+done
+
+UNMOUNTED=0
+for MNT in /mnt/usb[0-9]*; do
+    [ -d "$MNT" ] || continue
+    if awk -v m="$MNT" '$2 == m {found=1} END {exit !found}' /proc/mounts; then
+        if umount "$MNT"; then
+            echo "Unmounted: $MNT"
+            UNMOUNTED=$((UNMOUNTED + 1))
+        else
+            echo "Busy (failed to unmount): $MNT"
+            exit 1
+        fi
+    fi
+    rmdir "$MNT" 2>/dev/null
+done
+
+for BLK in /sys/block/sd*; do
+    [ -e "$BLK" ] || continue
+    DEV=$(basename "$BLK")
+    readlink -f "$BLK" | grep -q "/usb" || continue
+    for MNT in $(awk -v p="/dev/${DEV}" 'index($1, p) == 1 {print $2}' /proc/mounts); do
+        if umount "$MNT"; then
+            echo "Unmounted: $MNT"
+            UNMOUNTED=$((UNMOUNTED + 1))
+        else
+            echo "Busy (failed to unmount): $MNT"
+            exit 1
+        fi
+    done
+done
+
+if [ "$UNMOUNTED" -gt 0 ]; then
+    echo "Safe to unplug USB drive(s)."
+else
+    echo "No mounted USB partitions found."
+fi
+exit 0
+EOF
+chmod 755 /usr/sbin/usb-eject.sh
+
+cat << 'EOF' > /usr/sbin/usb-share.sh
+#!/bin/sh
+mkdir -p /mnt/share
+
+# Remove any old symlinks
+for ITEM in /mnt/share/usb[0-9]*; do
+    [ -L "$ITEM" ] && rm -f "$ITEM"
+done
+
+LINKED=0
+for MNT in /mnt/usb[0-9]*; do
+    [ -d "$MNT" ] || continue
+    awk -v m="$MNT" '$2 == m {found=1} END {exit !found}' /proc/mounts || continue
+    NAME=$(basename "$MNT")
+    TARGET="/mnt/share/${NAME}"
+    mkdir -p "$TARGET"
+    if awk -v t="$TARGET" '$2 == t {found=1} END {exit !found}' /proc/mounts; then
+        echo "Already shared: $TARGET -> $MNT"
+        LINKED=$((LINKED + 1))
+    elif mount --bind "$MNT" "$TARGET"; then
+        echo "Shared: $TARGET -> $MNT"
+        LINKED=$((LINKED + 1))
+    else
+        echo "Failed to bind-mount: $TARGET"
+        rmdir "$TARGET" 2>/dev/null
+    fi
+done
+
+if [ "$LINKED" -eq 0 ]; then
+    echo "No mounted /mnt/usb* partitions to share. Run 'Mount USB' first."
+fi
+exit 0
+EOF
+chmod 755 /usr/sbin/usb-share.sh
+
+cat << 'EOF' > /usr/sbin/nas-passwd.sh
+#!/bin/sh
+NEW_PASS="$1"
+if [ -z "$NEW_PASS" ]; then
+    echo "Error: Enter the new password in the Arguments field before running."
+    exit 1
+fi
+case "$NEW_PASS" in
+    *@*|*:*)
+        echo "Error: Password cannot contain '@' or ':' characters (reserved by dufs auth syntax)."
+        exit 1
+        ;;
+esac
+
+if ! ksmbd.adduser -u -p "$NEW_PASS" nas; then
+    echo "Error: Failed to update ksmbd password."
+    exit 1
+fi
+/etc/init.d/ksmbd restart
+
+uci -q delete dufs.config.auth
+uci add_list dufs.config.auth="nas:${NEW_PASS}@/:rw"
+uci commit dufs
+/etc/init.d/dufs restart
+
+echo "Successfully updated 'nas' password for SMB (ksmbd) and HTTPS WebDAV (dufs)."
+exit 0
+EOF
+chmod 755 /usr/sbin/nas-passwd.sh
+
+uci add luci command
+uci set luci.@command[-1].name='Mount USB'
+uci set luci.@command[-1].command='/usr/sbin/usb-mount.sh'
+
+uci add luci command
+uci set luci.@command[-1].name='Eject USB'
+uci set luci.@command[-1].command='/usr/sbin/usb-eject.sh'
+
+uci add luci command
+uci set luci.@command[-1].name='Share USB'
+uci set luci.@command[-1].command='/usr/sbin/usb-share.sh'
+
+uci add luci command
+uci set luci.@command[-1].name='SMART Health'
+uci set luci.@command[-1].command='/usr/sbin/smart-status.sh'
+
+uci add luci command
+uci set luci.@command[-1].name='Change NAS Password'
+uci set luci.@command[-1].command='/usr/sbin/nas-passwd.sh'
+uci set luci.@command[-1].param='1'
+uci commit luci
+
+# 14. Configure luci_statistics (collectd) for 3-second updates & 3-hour (3600 rows) in-RAM retention
+if [ -f /etc/config/luci_statistics ]; then
+    uci set luci_statistics.collectd.Hostname='stora'
+    uci set luci_statistics.collectd.Interval='3'
+    uci set luci_statistics.collectd.ReadThreads='2'
+
+    # Store RRD databases in RAM (/tmp/rrd) with 3600 3-second rows = 3 hours (10800s) rolling window
+    uci set luci_statistics.collectd_rrdtool.enable='1'
+    uci set luci_statistics.collectd_rrdtool.DataDir='/tmp/rrd'
+    uci set luci_statistics.collectd_rrdtool.StepSize='3'
+    uci set luci_statistics.collectd_rrdtool.HeartBeat='6'
+    uci set luci_statistics.collectd_rrdtool.RRARows='3600'
+    uci set luci_statistics.collectd_rrdtool.RRASingle='1'
+    uci -q delete luci_statistics.collectd_rrdtool.RRATimespan
+    uci add_list luci_statistics.collectd_rrdtool.RRATimespan='10800'
+    uci set luci_statistics.collectd_rrdtool.CacheTimeout='6'
+    uci set luci_statistics.collectd_rrdtool.CacheFlush='30'
+
+    # Set LuCI Statistics graphs page auto-refresh interval from "Do not refresh" to 3 seconds & auto-start polling
+    if [ -f /www/luci-static/resources/view/statistics/graphs.js ]; then
+        sed -i "s/refreshGraphs(host,span,time,container){/refreshGraphs(host,span,time,container){if(!activeInstance)return;/" /www/luci-static/resources/view/statistics/graphs.js
+        sed -i "s/E('option',{'value':0},\[_('Do not refresh')\])/E('option',{'value':3,'selected':'selected'},[_('Every 3 seconds')]),E('option',{'value':0},[_('Do not refresh')])/" /www/luci-static/resources/view/statistics/graphs.js
+        sed -i "s/requestAnimationFrame(L.bind(this.updateGraphs,this,hostSel,spanSel,timeSel,graphDiv));/requestAnimationFrame(L.bind(this.updateGraphs,this,hostSel,spanSel,timeSel,graphDiv));pollFn=L.bind(this.refreshGraphs,this,hostSel,spanSel,timeSel,graphDiv);poll.add(pollFn,3);/" /www/luci-static/resources/view/statistics/graphs.js
+        rm -f /tmp/luci-indexcache* /tmp/luci-modulecache/* 2>/dev/null
+    fi
+
+    # Network speed (eth0 & br-lan)
+    uci set luci_statistics.collectd_interface.enable='1'
+    uci -q delete luci_statistics.collectd_interface.Interfaces
+    uci add_list luci_statistics.collectd_interface.Interfaces='eth0'
+    uci add_list luci_statistics.collectd_interface.Interfaces='br-lan'
+    uci set luci_statistics.collectd_interface.IgnoreSelected='0'
+
+    # Hardware sensors (LM75 temperature & TC654 fan1, hiding unused TC654 fan2)
+    uci set luci_statistics.collectd_sensors.enable='1'
+    uci -q delete luci_statistics.collectd_sensors.Sensor
+    uci add_list luci_statistics.collectd_sensors.Sensor='tc654-i2c-0-1b/fanspeed-fan2'
+    uci set luci_statistics.collectd_sensors.IgnoreSelected='1'
+
+    # Storage space (df), block I/O (disk), SMART, filesystem cache, and /mnt/share filecount
+    uci set luci_statistics.collectd_df.enable='1'
+    uci -q delete luci_statistics.collectd_df.FSTypes
+    uci add_list luci_statistics.collectd_df.FSTypes='tmpfs'
+    uci add_list luci_statistics.collectd_df.FSTypes='devtmpfs'
+    uci add_list luci_statistics.collectd_df.FSTypes='overlay'
+    uci add_list luci_statistics.collectd_df.FSTypes='squashfs'
+    uci set luci_statistics.collectd_df.IgnoreSelected='1'
+
+    uci set luci_statistics.collectd_disk.enable='1'
+    uci -q delete luci_statistics.collectd_disk.Disks
+    uci add_list luci_statistics.collectd_disk.Disks='/^sd[a-z]$/'
+    uci add_list luci_statistics.collectd_disk.Disks='/^md[0-9]+$/'
+    uci set luci_statistics.collectd_disk.IgnoreSelected='0'
+
+    uci set luci_statistics.collectd_smart.enable='1'
+    uci set luci_statistics.collectd_smart.IgnoreSelected='0'
+
+    uci set luci_statistics.collectd_fscache.enable='1'
+
+    uci set luci_statistics.collectd_filecount.enable='1'
+    while uci -q delete luci_statistics.@collectd_filecount_directory[0]; do :; done
+    uci add luci_statistics collectd_filecount_directory
+    uci set luci_statistics.@collectd_filecount_directory[-1].Instance='share'
+    uci set luci_statistics.@collectd_filecount_directory[-1].Path='/mnt/share'
+
+    uci commit luci_statistics
+    /etc/init.d/luci_statistics enable
+fi
+
+exit 0

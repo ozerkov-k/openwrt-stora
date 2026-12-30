@@ -1,0 +1,53 @@
+name: Build Netgear Stora Firmware
+
+on:
+  workflow_dispatch:
+
+env:
+  OPENWRT_VER: "25.12.7"
+  TARGET: "kirkwood"
+  SUBTARGET: "generic"
+  PROFILE: "netgear_stora"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install ImageBuilder dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential file gawk rsync unzip zstd libncurses-dev wget
+
+      - name: Download and extract ImageBuilder
+        run: |
+          IB_NAME="openwrt-imagebuilder-${OPENWRT_VER}-${TARGET}-${SUBTARGET}.Linux-x86_64"
+          wget -q "https://downloads.openwrt.org/releases/${OPENWRT_VER}/targets/${TARGET}/${SUBTARGET}/${IB_NAME}.tar.zst"
+          tar --zstd -xf "${IB_NAME}.tar.zst"
+          mv "${IB_NAME}" imagebuilder
+
+      - name: Copy custom .apk packages and files
+        run: |
+          # Copy any custom .apk files (e.g., luci-app-dufs) into imagebuilder/packages/
+          mkdir -p imagebuilder/packages
+          find custom-packages -maxdepth 1 -name '*.apk' -exec cp {} imagebuilder/packages/ \; 2>/dev/null || true
+
+          # Copy rootfs overlay (e.g., files/etc/uci-defaults/99-stora-setup)
+          mkdir -p imagebuilder/files
+          if [ -d files ]; then
+            cp -r files/* imagebuilder/files/
+            chmod -R 755 imagebuilder/files/etc/uci-defaults/ 2>/dev/null || true
+          fi
+
+      - name: Build firmware image
+        run: |
+          cd imagebuilder
+          PACKAGES=$(grep -Ev '^\s*(#|$)' ../packages.txt | tr '\n' ' ')
+          make image PROFILE="${PROFILE}" PACKAGES="${PACKAGES}" FILES="files"
+
+      - name: Upload firmware artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: openwrt-${{ env.OPENWRT_VER }}-${{ env.PROFILE }}
+          path: imagebuilder/bin/targets/${{ env.TARGET }}/${{ env.SUBTARGET }}/*

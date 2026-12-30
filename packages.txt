@@ -1,0 +1,127 @@
+# Base system + LuCI
+apk-mbedtls
+base-files
+ca-bundle
+dnsmasq
+dropbear
+firewall4
+fstools
+kmod-nft-offload
+libc
+libgcc
+libustream-mbedtls
+logd
+mtd
+netifd
+nftables
+odhcp6c
+odhcpd-ipv6only
+ppp
+ppp-mod-pppoe
+procd-ujail
+uboot-envtools
+uci
+uclient-fetch
+urandom-seed
+urngd
+kmod-ata-marvell-sata
+kmod-rtc-pcf8563
+kmod-hwmon-lm75
+kmod-hwmon-tc654
+kmod-gpio-button-hotplug
+luci
+luci-app-attendedsysupgrade
+openssl-util
+
+# USB support (storage+CD/DVD)
+kmod-usb2
+kmod-usb-storage
+kmod-usb-storage-uas
+usbutils
+kmod-cdrom
+
+# File systems 
+kmod-fs-vfat
+kmod-fs-exfat
+kmod-fs-ext4
+e2fsprogs
+dosfstools
+exfat-fsck
+exfat-mkfs
+kmod-fs-xfs
+xfs-mkfs
+xfs-fsck
+kmod-fs-isofs
+kmod-fs-udf
+kmod-fs-btrfs
+btrfs-progs
+kmod-fs-ntfs3
+
+# NLS for file systems
+kmod-nls-base
+kmod-nls-utf8
+kmod-nls-cp1250
+kmod-nls-cp1251
+kmod-nls-cp437
+kmod-nls-cp775
+kmod-nls-cp850
+kmod-nls-cp852
+kmod-nls-cp862
+kmod-nls-cp864
+kmod-nls-cp866
+kmod-nls-cp932
+kmod-nls-cp936
+kmod-nls-cp950
+kmod-nls-iso8859-1
+kmod-nls-iso8859-13
+kmod-nls-iso8859-15
+kmod-nls-iso8859-2
+kmod-nls-koi8r
+
+# Disk management
+block-mount
+fdisk
+smartmontools
+smartmontools-drivedb
+hdparm
+parted
+lsblk
+blkid
+luci-app-hd-idle
+fio
+
+# RAID
+mdadm
+kmod-md-raid0
+kmod-md-raid1
+kmod-md-raid10
+
+# LVM
+lvm2
+kmod-dm
+
+# Simplify control via Web Console
+luci-app-ttyd
+luci-app-commands
+luci-app-filemanager
+
+# SMB Share
+luci-app-ksmbd
+
+# WebDAV Share
+dufs 
+
+# Zeroconf (Bonjour and WSD)
+avahi-nodbus-daemon
+wsdd2
+
+# Statistics
+luci-app-statistics
+lm-sensors
+collectd-mod-df
+collectd-mod-disk
+collectd-mod-smart
+collectd-mod-fscache
+collectd-mod-filecount
+collectd-mod-sensors
+collectd-mod-interface
