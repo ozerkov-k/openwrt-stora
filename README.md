@@ -38,6 +38,8 @@ This build turns the Netgear Stora (Marvell 88F6281 @ 1 GHz, 128 MiB RAM, 256 Mi
 * **Memory Footprint Tuning:** Uses `avahi-nodbus-daemon` (avoiding `dbus`) and kernel `ntfs3` (avoiding FUSE `ntfs-3g`) to run comfortably within the Stora's 128 MiB RAM.
 
 ## 3. First-Boot Initialization (`uci-defaults`)
+**Firmware version service:** [`files/etc/init.d/k-stora-version`](./files/etc/init.d/k-stora-version) runs at each boot before the main boot setup. It keeps OpenWrt's release descriptions unmodified, patches LuCI's System status view to append ` / K-Stora <version>-<git hash>` after the OpenWrt and LuCI version details, and adds the same version to `/etc/banner` immediately after the OpenWrt release number.
+
 **First-Boot Script:** [`files/etc/uci-defaults/99-stora-setup`](./files/etc/uci-defaults/99-stora-setup) — Executed automatically on first boot to configure:
   1. Hostname (`stora`) and LAN DHCP client mode (`br-lan`, local DHCP server disabled).
   2. Idle service memory savings (`lvm2` disabled by default).
@@ -56,8 +58,9 @@ This build turns the Netgear Stora (Marvell 88F6281 @ 1 GHz, 128 MiB RAM, 256 Mi
 
 ## 4. Building via GitHub Actions
 
-1. Trigger the **Build Netgear Stora Firmware** workflow manually via **Actions → Build Netgear Stora Firmware → Run workflow** (or push a commit to `main`).
-2. Download the compiled `openwrt-25.12.7-netgear_stora` artifact ZIP containing the `sysupgrade.bin` and `factory.bin` images.
+1. Set `K_STORA_VERSION` in [the ImageBuilder environment file](./.github/openwrt-imagebuilder.env) to the release version (currently `0.0.1`), then trigger **Build Netgear Stora Firmware** via **Actions → Build Netgear Stora Firmware → Run workflow**.
+2. The workflow appends the checked-out commit's 7-character Git hash. At startup, LuCI's **Firmware Version** shows the OpenWrt and LuCI version details followed by ` / K-Stora 0.0.1-<git hash>` (for example, `OpenWrt 25.12.7 r33553-be3d18fc70 / LuCI openwrt-25.12 branch 26.363.33318~c4a6d02 / K-Stora 0.0.1-abcdefg`).
+3. Download the `K-Stora-<version>-openwrt-25.12.7-netgear_stora` artifact ZIP containing the `sysupgrade.bin` and `factory.bin` images.
 
 ## 5. Post-Flash Verification & Sysupgrade Persistence
 
