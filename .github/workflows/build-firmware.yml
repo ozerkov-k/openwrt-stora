@@ -5,9 +5,6 @@ on:
   workflow_dispatch:
 
 env:
-  OPENWRT_VER: "25.12.7"
-  TARGET: "kirkwood"
-  SUBTARGET: "generic"
   PROFILE: "netgear_stora"
 
 jobs:
@@ -15,6 +12,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+
+      - name: Load ImageBuilder configuration
+        run: cat .github/openwrt-imagebuilder.env >> "$GITHUB_ENV"
 
       - name: Install ImageBuilder dependencies
         run: |

@@ -3,16 +3,16 @@ name: Warm OpenWrt ImageBuilder cache
 on:
   workflow_dispatch:
 
-env:
-  OPENWRT_VER: "25.12.7"
-  TARGET: "kirkwood"
-  SUBTARGET: "generic"
-
 jobs:
   warm-cache:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v6
+
+      - name: Load ImageBuilder configuration
+        run: cat .github/openwrt-imagebuilder.env >> "$GITHUB_ENV"
+
       - name: Cache ImageBuilder archive
         id: imagebuilder-cache
         uses: actions/cache@v4
